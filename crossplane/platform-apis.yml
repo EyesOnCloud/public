@@ -1,0 +1,125 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: servicenetworks.platform.example.org
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  scope: Namespaced
+  group: platform.example.org
+  names:
+    kind: ServiceNetwork
+    plural: servicenetworks
+  versions:
+  - name: v1alpha1
+    served: true
+    referenceable: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            properties:
+              reviewerCidr:
+                description: Public IP range allowed to reach the shop (use your own IP with /32).
+                type: string
+                pattern: '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$'
+            required:
+            - reviewerCidr
+          status:
+            type: object
+            properties:
+              vpcId:
+                description: ID of the shop VPC.
+                type: string
+---
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: appcolors.platform.example.org
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  scope: Namespaced
+  group: platform.example.org
+  names:
+    kind: AppColor
+    plural: appcolors
+  versions:
+  - name: v1alpha1
+    served: true
+    referenceable: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            properties:
+              color:
+                description: Environment color. blue or green.
+                type: string
+                enum: ["blue", "green"]
+              appVersion:
+                description: Application version to run.
+                type: string
+                enum: ["v1", "v2"]
+              zone:
+                description: Availability Zone for the instance.
+                type: string
+                enum: ["ap-south-1a", "ap-south-1b"]
+              fault:
+                description: healthy keeps the health endpoint working. health-endpoint-failing simulates an application failure.
+                type: string
+                enum: ["healthy", "health-endpoint-failing"]
+                default: healthy
+            required:
+            - color
+            - appVersion
+            - zone
+          status:
+            type: object
+            properties:
+              instanceId:
+                description: EC2 instance ID.
+                type: string
+              privateIp:
+                description: Private IP of the instance.
+                type: string
+---
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: servicefrontdoors.platform.example.org
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  scope: Namespaced
+  group: platform.example.org
+  names:
+    kind: ServiceFrontdoor
+    plural: servicefrontdoors
+  versions:
+  - name: v1alpha1
+    served: true
+    referenceable: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            properties:
+              activeColor:
+                description: The color that receives customer traffic on port 80.
+                type: string
+                enum: ["blue", "green"]
+            required:
+            - activeColor
+          status:
+            type: object
+            properties:
+              albDnsName:
+                description: DNS name of the load balancer. Open it in a browser.
+                type: string
