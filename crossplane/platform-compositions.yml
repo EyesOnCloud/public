@@ -1,0 +1,464 @@
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: service-network-aws
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  compositeTypeRef:
+    apiVersion: platform.example.org/v1alpha1
+    kind: ServiceNetwork
+  mode: Pipeline
+  pipeline:
+  - step: compose-network
+    functionRef:
+      name: crossplane-contrib-function-patch-and-transform
+    input:
+      apiVersion: pt.fn.crossplane.io/v1beta1
+      kind: Resources
+      resources:
+      - name: vpc
+        base:
+          apiVersion: ec2.aws.m.upbound.io/v1beta1
+          kind: VPC
+          metadata:
+            labels:
+              network: main
+          spec:
+            forProvider:
+              region: us-east-1
+              cidrBlock: 10.110.0.0/16
+              enableDnsSupport: true
+              enableDnsHostnames: true
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: spec.forProvider.tags.Name
+          transforms:
+          - type: string
+            string:
+              type: Format
+              fmt: "%s-vpc"
+        - type: ToCompositeFieldPath
+          fromFieldPath: status.atProvider.id
+          toFieldPath: status.vpcId
+
+      - name: internet-gateway
+        base:
+          apiVersion: ec2.aws.m.upbound.io/v1beta1
+          kind: InternetGateway
+          metadata:
+            labels:
+              network: main
+          spec:
+            forProvider:
+              region: us-east-1
+              vpcIdSelector:
+                matchControllerRef: true
+
+      - name: subnet-a
+        base:
+          apiVersion: ec2.aws.m.upbound.io/v1beta1
+          kind: Subnet
+          metadata:
+            labels:
+              network: main
+              zone: us-east-1a
+              tier: public
+          spec:
+            forProvider:
+              region: us-east-1
+              availabilityZone: us-east-1a
+              cidrBlock: 10.110.1.0/24
+              mapPublicIpOnLaunch: true
+              vpcIdSelector:
+                matchControllerRef: true
+
+      - name: subnet-b
+        base:
+          apiVersion: ec2.aws.m.upbound.io/v1beta1
+          kind: Subnet
+          metadata:
+            labels:
+              network: main
+              zone: us-east-1b
+              tier: public
+          spec:
+            forProvider:
+              region: us-east-1
+              availabilityZone: us-east-1b
+              cidrBlock: 10.110.2.0/24
+              mapPublicIpOnLaunch: true
+              vpcIdSelector:
+                matchControllerRef: true
+
+      - name: route-table
+        base:
+          apiVersion: ec2.aws.m.upbound.io/v1beta1
+          kind: RouteTable
+          metadata:
+            labels:
+              network: main
+          spec:
+            forProvider:
+              region: us-east-1
+              vpcIdSelector:
+                matchControllerRef: true
+
+      - name: internet-route
+        base:
+          apiVersion: ec2.aws.m.upbound.io/v1beta1
+          kind: Route
+          spec:
+            forProvider:
+              region: us-east-1
+              destinationCidrBlock: 0.0.0.0/0
+              routeTableIdSelector:
+                matchControllerRef: true
+              gatewayIdSelector:
+                matchControllerRef: true
+
+      - name: association-a
+        base:
+          apiVersion: ec2.aws.m.upbound.io/v1beta1
+          kind: RouteTableAssociation
+          spec:
+            forProvider:
+              region: us-east-1
+              subnetIdSelector:
+                matchLabels:
+                  network: main
+                  zone: us-east-1a
+              routeTableIdSelector:
+                matchControllerRef: true
+
+      - name: association-b
+        base:
+          apiVersion: ec2.aws.m.upbound.io/v1beta1
+          kind: RouteTableAssociation
+          spec:
+            forProvider:
+              region: us-east-1
+              subnetIdSelector:
+                matchLabels:
+                  network: main
+                  zone: us-east-1b
+              routeTableIdSelector:
+                matchControllerRef: true
+
+      - name: load-balancer-security-group
+        base:
+          apiVersion: ec2.aws.m.upbound.io/v1beta1
+          kind: SecurityGroup
+          metadata:
+            labels:
+              network: main
+              role: alb
+          spec:
+            forProvider:
+              region: us-east-1
+              description: Load balancer - reviewer access on ports 80 and 8080
+              vpcIdSelector:
+                matchControllerRef: true
+              ingress:
+              - fromPort: 80
+                toPort: 80
+                protocol: tcp
+                cidrBlocks:
+                - 10.110.0.0/16
+              - fromPort: 8080
+                toPort: 8080
+                protocol: tcp
+                cidrBlocks:
+                - 10.110.0.0/16
+              egress:
+              - fromPort: 80
+                toPort: 80
+                protocol: tcp
+                cidrBlocks:
+                - 10.110.0.0/16
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: spec.forProvider.name
+          transforms:
+          - type: string
+            string:
+              type: Format
+              fmt: "%s-alb"
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.reviewerCidr
+          toFieldPath: spec.forProvider.ingress[0].cidrBlocks[0]
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.reviewerCidr
+          toFieldPath: spec.forProvider.ingress[1].cidrBlocks[0]
+
+      - name: instance-security-group
+        base:
+          apiVersion: ec2.aws.m.upbound.io/v1beta1
+          kind: SecurityGroup
+          metadata:
+            labels:
+              network: main
+              role: instance
+          spec:
+            forProvider:
+              region: us-east-1
+              description: Application servers - HTTP from the load balancer only
+              vpcIdSelector:
+                matchControllerRef: true
+              ingress:
+              - fromPort: 80
+                toPort: 80
+                protocol: tcp
+                cidrBlocks:
+                - 10.110.0.0/16
+              egress:
+              - fromPort: 443
+                toPort: 443
+                protocol: tcp
+                cidrBlocks:
+                - 0.0.0.0/0
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: spec.forProvider.name
+          transforms:
+          - type: string
+            string:
+              type: Format
+              fmt: "%s-app"
+---
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: app-color-aws
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  compositeTypeRef:
+    apiVersion: platform.example.org/v1alpha1
+    kind: AppColor
+  mode: Pipeline
+  pipeline:
+  - step: compose-color
+    functionRef:
+      name: crossplane-contrib-function-patch-and-transform
+    input:
+      apiVersion: pt.fn.crossplane.io/v1beta1
+      kind: Resources
+      resources:
+      - name: instance
+        base:
+          apiVersion: ec2.aws.m.upbound.io/v1beta1
+          kind: Instance
+          metadata:
+            labels:
+              app: shop
+          spec:
+            forProvider:
+              region: us-east-1
+              ami: <APPROVED_AMI_ID>
+              instanceType: t3.micro
+              subnetIdSelector:
+                matchLabels:
+                  network: main
+              vpcSecurityGroupIdSelector:
+                matchLabels:
+                  network: main
+                  role: instance
+              rootBlockDevice:
+                volumeSize: 8
+                volumeType: gp3
+                encrypted: true
+                deleteOnTermination: true
+              metadataOptions:
+                httpTokens: required
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.zone
+          toFieldPath: spec.forProvider.availabilityZone
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.zone
+          toFieldPath: spec.forProvider.subnetIdSelector.matchLabels.zone
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: spec.forProvider.tags.Name
+          transforms:
+          - type: string
+            string:
+              type: Format
+              fmt: "%s-server"
+        - type: CombineFromComposite
+          combine:
+            variables:
+            - fromFieldPath: spec.color
+            - fromFieldPath: spec.appVersion
+            strategy: string
+            string:
+              fmt: |
+                #!/bin/bash
+                set -e
+                dnf install -y nginx
+                mkdir -p /usr/share/nginx/html
+                cat > /usr/share/nginx/html/index.html <<'EOF'
+                <html><body><h1>Shop %s environment - version %s</h1></body></html>
+                EOF
+                echo "OK" > /usr/share/nginx/html/health.txt
+                systemctl enable --now nginx
+                echo "APP-BOOTSTRAP: web server started" > /dev/console
+          toFieldPath: spec.forProvider.userData
+        - type: ToCompositeFieldPath
+          fromFieldPath: status.atProvider.id
+          toFieldPath: status.instanceId
+        - type: ToCompositeFieldPath
+          fromFieldPath: status.atProvider.privateIp
+          toFieldPath: status.privateIp
+      - name: target-group
+        base:
+          apiVersion: elbv2.aws.m.upbound.io/v1beta1
+          kind: LBTargetGroup
+          metadata:
+            labels:
+              app: shop
+          spec:
+            forProvider:
+              region: us-east-1
+              port: 80
+              protocol: HTTP
+              targetType: instance
+              vpcIdSelector:
+                matchLabels:
+                  network: main
+              healthCheck:
+              - enabled: true
+                path: /health.txt
+                protocol: HTTP
+                matcher: "200"
+                interval: 15
+                healthyThreshold: 2
+                unhealthyThreshold: 2
+                timeout: 5
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.color
+          toFieldPath: metadata.labels.color
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.fault
+          toFieldPath: spec.forProvider.healthCheck[0].path
+          transforms:
+          - type: map
+            map:
+              healthy: /health.txt
+              health-endpoint-failing: /health-unavailable.txt
+      - name: target-group-attachment
+        base:
+          apiVersion: elbv2.aws.m.upbound.io/v1beta1
+          kind: LBTargetGroupAttachment
+          spec:
+            forProvider:
+              region: us-east-1
+              port: 80
+              targetGroupArnSelector:
+                matchControllerRef: true
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: status.instanceId
+          toFieldPath: spec.forProvider.targetId
+---
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: service-frontdoor-aws
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  compositeTypeRef:
+    apiVersion: platform.example.org/v1alpha1
+    kind: ServiceFrontdoor
+  mode: Pipeline
+  pipeline:
+  - step: compose-frontdoor
+    functionRef:
+      name: crossplane-contrib-function-patch-and-transform
+    input:
+      apiVersion: pt.fn.crossplane.io/v1beta1
+      kind: Resources
+      resources:
+      - name: load-balancer
+        base:
+          apiVersion: elbv2.aws.m.upbound.io/v1beta1
+          kind: LB
+          metadata:
+            labels:
+              app: shop
+          spec:
+            forProvider:
+              region: us-east-1
+              loadBalancerType: application
+              internal: false
+              enableDeletionProtection: false
+              subnetSelector:
+                matchLabels:
+                  network: main
+                  tier: public
+              securityGroupSelector:
+                matchLabels:
+                  network: main
+                  role: alb
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: spec.forProvider.tags.Name
+          transforms:
+          - type: string
+            string:
+              type: Format
+              fmt: "%s-alb"
+        - type: ToCompositeFieldPath
+          fromFieldPath: status.atProvider.dnsName
+          toFieldPath: status.albDnsName
+      - name: production-listener
+        base:
+          apiVersion: elbv2.aws.m.upbound.io/v1beta1
+          kind: LBListener
+          metadata:
+            labels:
+              app: shop
+          spec:
+            forProvider:
+              region: us-east-1
+              port: 80
+              protocol: HTTP
+              loadBalancerArnSelector:
+                matchControllerRef: true
+              defaultAction:
+              - type: forward
+                targetGroupArnSelector:
+                  matchLabels:
+                    app: shop
+                    color: blue
+        patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.activeColor
+          toFieldPath: spec.forProvider.defaultAction[0].targetGroupArnSelector.matchLabels.color
+      - name: test-listener
+        base:
+          apiVersion: elbv2.aws.m.upbound.io/v1beta1
+          kind: LBListener
+          metadata:
+            labels:
+              app: shop
+          spec:
+            forProvider:
+              region: us-east-1
+              port: 8080
+              protocol: HTTP
+              loadBalancerArnSelector:
+                matchControllerRef: true
+              defaultAction:
+              - type: forward
+                targetGroupArnSelector:
+                  matchLabels:
+                    app: shop
+                    color: green
